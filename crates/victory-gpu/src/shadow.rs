@@ -6372,6 +6372,27 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     Some(shadow)
 }
 
+/// For an ask with a length whose own window ([`window`]'s grid) is not
+/// there: the whole 4 MiB cell's window, if one is there and holds the ask
+/// (`VICTORY_WINDOW_SHARE_CELL=0`: never, as before).
+///
+/// An ask without a length (a root view) makes its cell's window, and an
+/// ask with a length in the same memory made a second, smaller window
+/// beside it on the finer grid: the same bytes copied, watched and compared
+/// twice (4,052 MB of windows over 2,609 MB of title memory, RX 9060 XT, the
+/// city). Which window an ask names stays fixed while it is held: its own
+/// window, when there, comes first; the cell's only when its own is not
+/// there, and the cell's window goes only once nothing holds it, so a slot
+/// that took it finds it again.
+fn cell_window_holding(map: &BTreeMap<(u64, u64), Arc<Shadow>>, address: u64, end: u64) -> Option<(u64, u64)> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_SHARE_CELL").is_none_or(|v| v != "0")) || !fine() {
+        return None;
+    }
+    let (cell, len) = window_of(address, end, WINDOW);
+    (len == WINDOW && map.contains_key(&(cell, WINDOW))).then_some((cell, WINDOW))
+}
+
 /// Copies of title memory outside buffers, by (start, length).
 static LOOSE: std::sync::RwLock<BTreeMap<(u64, u64), Arc<Shadow>>> = std::sync::RwLock::new(BTreeMap::new());
 
@@ -6409,6 +6430,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         } else if any && fine() && !unsized_ask {
             let there = map.range((cell, 0)..=(address, u64::MAX)).map(|(key, _)| *key);
             holder(there, address, end).or(Some(named))
+        } else if !unsized_ask && !map.contains_key(&named) {
+            Some(cell_window_holding(&map, address, end).unwrap_or(named))
         } else {
             Some(named)
         };
@@ -6427,6 +6450,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         // the ask then makes its own).
         let there = map.range((cell, 0)..=(address, u64::MAX)).map(|(key, _)| *key);
         holder(there, address, end).unwrap_or(named)
+    } else if !unsized_ask && !map.contains_key(&named) {
+        cell_window_holding(&map, address, end).unwrap_or(named)
     } else {
         named
     };
