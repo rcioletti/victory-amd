@@ -139,7 +139,9 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     $e.VICTORY_READ_KEEP_MB = 8
     # Upload spares stay 128 MB: at 8/24 MB every frame made its upload memory anew (~330 buffers a
     # second, GBs zeroed), which cost p10 fps and slow frames and raised peak RAM, not lowered it.
-    $e.VICTORY_SEND_SPARE_MB = 128; $e.VICTORY_SCRATCH_SPARE_MB = 128
+    # On 24 GB and more, 512 MB of send spares: at 128 the big ones (64-128 MB, texture streaming) were let go
+    # and made anew, 0.6 a second, 2.5 GB a minute zeroed (RX 9060 XT, 32 GB, VICTORY_SHARED_TALLY).
+    $e.VICTORY_SEND_SPARE_MB = if ($hw.RamGB -lt 24) { 128 } else { 512 }; $e.VICTORY_SCRATCH_SPARE_MB = 128
     # CPU: worker threads by core count (6-core parts keep 2 pipeline workers, the game needs the rest).
     $t = $hw.Threads
     $e.VICTORY_PIPELINE_WORKERS = [math]::Max(2, [math]::Min(6, [int]($t / 4)))
