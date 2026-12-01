@@ -122,7 +122,10 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     # PCs under 24 GB (less commit, at the cost of disk reads): on 32 GB it went out to disk and came
     # back while the world streamed in, frames of 200+ ms while moving.
     if ($hw.RamGB -lt 24) { $e.VICTORY_FILE_PHYSICAL = 1 } else { $e.VICTORY_FILE_PHYSICAL = 0 }
-    $e.VICTORY_LIST_IDLE_MOST = 128; $e.VICTORY_LIST_IDLE_TRIM_S = 30
+    # Idle host lists: 128 is too few for the 600-700 lists in use in the city (RX 9060 XT, 32 GB: 11 lists
+    # made a frame, 14 ms, frames up to 219 ms of it). 512 (the code's own default) on 24 GB and more; the
+    # 30 s trim still lets go of those none took.
+    $e.VICTORY_LIST_IDLE_MOST = if ($hw.RamGB -lt 24) { 128 } else { 512 }; $e.VICTORY_LIST_IDLE_TRIM_S = 30
     $e.VICTORY_LATE_WAIT_LISTS = 128; $e.VICTORY_SNAPSHOT_POOL = 24; $e.VICTORY_STAGING_MAX_MB = 96
     $e.VICTORY_STAGING_IDLE_MS = 1000; $e.VICTORY_WINDOW_IDLE_MS = 2000
     # Copies of title memory in the card's memory nothing read for 30 s go (they were kept ten minutes): beach
