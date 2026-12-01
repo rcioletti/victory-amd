@@ -569,6 +569,33 @@ const TARGETS: u64 = after(13);
 const CLEAR_RTV: u64 = after(14);
 const CLEAR_DSV: u64 = after(15);
 const COPY_TEXTURE: u64 = after(16);
+/// Host work put down by [`later`]: a boxed [`Later`].
+const EXTERNAL: u64 = after(17);
+
+/// Host work recorded into a title list's host list once its translation
+/// reaches it.
+pub(crate) type Later = Box<dyn FnOnce(This) + Send>;
+
+/// Puts `f` down at the current position of the title's open list: the
+/// thread that translates the list runs it there, with the host list behind
+/// it, so the title goes on without waiting for what it recorded before to
+/// be translated ([`for_external`] waits). Without written-down lists `f`
+/// runs now. False when the list is not open.
+pub(crate) fn later(this: This, f: Later) -> bool {
+    if this.is_null() {
+        return false;
+    }
+    if super::host_list(this).is_some() {
+        f(this);
+        return true;
+    }
+    let front = front(this);
+    if front.closed || front.recording.is_none() {
+        return false;
+    }
+    front.put(EXTERNAL, &[Box::into_raw(Box::new(f)) as u64]);
+    true
+}
 
 /// The bytes of `count` things at `items` (none if null).
 fn bytes_of<'a, T>(items: *const T, count: usize) -> &'a [u8] {
@@ -797,6 +824,14 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
             // SAFETY: a list of ours.
             let uploads = unsafe { &(*list.cast::<List>()).uploads };
             held(uploads).push(block);
+            continue;
+        }
+        if op == EXTERNAL {
+            // SAFETY: made by `later`, named once.
+            let f = *unsafe { Box::from_raw(w[0] as *mut Later) };
+            if !left() {
+                f(list);
+            }
             continue;
         }
         if skip && op != CLOSE && op != RESET {
