@@ -183,6 +183,8 @@ impl WorkPermit {
             return WorkPermit(false);
         }
         let mut active = ACTIVE_WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        THROTTLE[0].fetch_add(1, Relaxed);
+        let began = (*active >= cap).then(std::time::Instant::now);
         let mut spins = 0u32;
         while *active >= cap && spins < 2 {
             spins += 1;
@@ -193,6 +195,9 @@ impl WorkPermit {
             if *active < crate::host::recording_concurrency_cap() {
                 break;
             }
+        }
+        if let Some(began) = began {
+            THROTTLE[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         }
         *active += 1;
         WorkPermit(true)
@@ -225,6 +230,9 @@ pub(crate) fn trim_backs(keep: usize) {
 /// recordings let go of in the middle.
 static CHUNKS: AtomicU64 = AtomicU64::new(0);
 static STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Since the last line of the log: pieces translated under a cap of threads
+/// (memory pressure), and the microseconds pieces waited for a turn.
+static THROTTLE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -432,6 +440,15 @@ pub(crate) fn line(frames: f64) {
         CHUNKS.swap(0, Relaxed) as f64 / frames,
         s[3]
     );
+    let capped = THROTTLE[0].swap(0, Relaxed);
+    let waited = THROTTLE[1].swap(0, Relaxed);
+    if capped > 0 {
+        tracing::info!(
+            "list translation held to fewer threads by memory pressure: {:.1} pieces per frame, waiting {:.1} ms per frame for a turn (all threads)",
+            capped as f64 / frames,
+            waited as f64 / 1000.0 / frames
+        );
+    }
 }
 
 #[inline]
